@@ -353,6 +353,7 @@ export default function App() {
     }
   }
 
+  
   async function publish(e:React.FormEvent<HTMLFormElement>) {
     e.preventDefault()
 
@@ -367,34 +368,72 @@ export default function App() {
     }
 
     const f = new FormData(e.currentTarget)
-const photo = f.get('image_file') as File
+    const photo = f.get('image_file') as File
 
-if (!photo || photo.size === 0) {
-  setNotice('Please select a product photo.')
-  return
-}
+    if (!photo || photo.size === 0) {
+      setNotice('Please select a product photo.')
+      return
+    }
 
-setBusy(true)
-setNotice('')
+    if (photo.size > 5 * 1024 * 1024) {
+      setNotice('Photo must be smaller than 5 MB.')
+      return
+    }
 
-try {
-  const fileExt = photo.name.split('.').pop()
-  const fileName = `${user.id}/${Date.now()}.${fileExt}`
+    setBusy(true)
+    setNotice('')
 
-  const { error: uploadError } = await supabase.storage
-    .from('product-images')
-    .upload(fileName, photo, { upsert: false })
+    try {
+      const fileExt = photo.name.split('.').pop() || 'jpg'
+      const fileName = `${user.id}/${Date.now()}.${fileExt}`
 
-  if (uploadError) {
-    setNotice('Photo upload failed: ' + uploadError.message)
-    return
+      const { error: uploadError } = await supabase.storage
+        .from('product-images')
+        .upload(fileName, photo, { upsert: false })
+
+      if (uploadError) {
+        setNotice('Photo upload failed: ' + uploadError.message)
+        return
+      }
+
+      const { data: imageData } = supabase.storage
+        .from('product-images')
+        .getPublicUrl(fileName)
+
+      const { error } = await supabase.from('products').insert({
+        name: f.get('title'),
+        title: f.get('title'),
+        description: f.get('description'),
+        price: Number(f.get('price')),
+        category: f.get('category'),
+        image_url: imageData.publicUrl,
+        location: f.get('location'),
+        seller_id: user.id,
+        status: 'active',
+        stock: Number(f.get('stock') || 1)
+      })
+
+      if (error) {
+        setNotice('Product publishing failed: ' + error.message)
+      } else {
+        setNotice('Your product has been published successfully!')
+        setSellOpen(false)
+
+        const { data } = await supabase
+          .from('products')
+          .select('id,title,description,price,image_url,category,location,seller_id,stock')
+          .eq('status', 'active')
+          .order('created_at', { ascending: false })
+
+        if (data) setProducts(data as Product[])
+      }
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : 'Product publishing failed.')
+    } finally {
+      setBusy(false)
+    }
   }
 
-  const { data: imageData } = supabase.storage
-    .from('product-images')
-    .getPublicUrl(fileName)
-
-  const imageUrl = imageData.publicUrl
 
     try {
       const {error} = await supabase.from('products').insert({
