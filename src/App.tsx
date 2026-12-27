@@ -835,11 +835,15 @@ export default function App() {
                 {categories.slice(1).map(c=><option key={c}>{c}</option>)}
               </select>
             </label>
-
-            <label>
-              Photo URL
-              <input name="image_url" type="url" placeholder="https://..."/>
-            </label>
+              <label>
+  Product photo
+  <input
+    name="image_file"
+    type="file"
+    accept="image/*"
+    required
+  />
+</label>
 
             <label>
               City / location
