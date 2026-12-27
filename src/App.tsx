@@ -2,7 +2,8 @@
 import { useEffect, useMemo, useState } from 'react'
 import {
   Search, ShoppingCart, Store, UserRound, Menu, Heart, MapPin,
-  PackagePlus, X, SlidersHorizontal, Zap
+  PackagePlus, X, SlidersHorizontal, Zap, ShieldCheck, Check,
+  Ban, RefreshCw
 } from 'lucide-react'
 import { supabase, money } from './lib'
 
@@ -16,6 +17,16 @@ type Product = {
   location?: string
   seller_id?: string
   stock?: number
+  status?: string
+}
+
+type SellerApplication = {
+  id: string
+  user_id: string
+  store_name: string
+  description?: string
+  status: string
+  created_at?: string
 }
 
 const demo: Product[] = [
@@ -46,6 +57,13 @@ export default function App() {
   const [sellerOpen,setSellerOpen] = useState(false)
   const [sellerStatus,setSellerStatus] = useState<string|null>(null)
 
+  const [isAdmin,setIsAdmin] = useState(false)
+  const [adminChecking,setAdminChecking] = useState(false)
+  const [adminOpen,setAdminOpen] = useState(false)
+  const [applications,setApplications] = useState<SellerApplication[]>([])
+  const [adminProducts,setAdminProducts] = useState<Product[]>([])
+  const [adminLoading,setAdminLoading] = useState(false)
+
   const [mobileMenu,setMobileMenu] = useState(false)
   const [email,setEmail] = useState('')
   const [password,setPassword] = useState('')
@@ -71,11 +89,14 @@ export default function App() {
   useEffect(() => {
     if(!supabase || !user) {
       setSellerStatus(null)
+      setIsAdmin(false)
+      setAdminOpen(false)
       return
     }
 
     let active = true
     setSellerStatus('checking')
+    setAdminChecking(true)
 
     supabase
       .from('seller_profiles')
@@ -84,13 +105,22 @@ export default function App() {
       .maybeSingle()
       .then(({data,error}) => {
         if(!active) return
-
         if(error) {
           setSellerStatus('error')
-          setNotice(error.message)
         } else {
           setSellerStatus(data?.status ?? 'none')
         }
+      })
+
+    supabase
+      .from('admin_users')
+      .select('user_id')
+      .eq('user_id',user.id)
+      .maybeSingle()
+      .then(({data,error}) => {
+        if(!active) return
+        setIsAdmin(!error && !!data)
+        setAdminChecking(false)
       })
 
     return () => {
@@ -120,6 +150,93 @@ export default function App() {
     ),
     [products,category,query]
   )
+
+  async function loadAdminData() {
+    if(!supabase || !isAdmin) return
+
+    setAdminLoading(true)
+
+    const [sellerResult,productResult] = await Promise.all([
+      supabase
+        .from('seller_profiles')
+        .select('id,user_id,store_name,description,status,created_at')
+        .order('created_at',{ascending:false}),
+      supabase
+        .from('products')
+        .select('id,title,description,price,category,location,seller_id,stock,status')
+        .order('created_at',{ascending:false})
+    ])
+
+    if(sellerResult.error) {
+      setNotice('Could not load seller applications: '+sellerResult.error.message)
+    } else {
+      setApplications((sellerResult.data ?? []) as SellerApplication[])
+    }
+
+    if(productResult.error) {
+      setNotice('Could not load products: '+productResult.error.message)
+    } else {
+      setAdminProducts((productResult.data ?? []) as Product[])
+    }
+
+    setAdminLoading(false)
+  }
+
+  useEffect(() => {
+    if(isAdmin && adminOpen) {
+      loadAdminData()
+    }
+  }, [isAdmin,adminOpen])
+
+  async function updateSeller(application:SellerApplication,status:'approved'|'rejected') {
+    if(!supabase || !isAdmin) return
+
+    setBusy(true)
+    const {error} = await supabase
+      .from('seller_profiles')
+      .update({status})
+      .eq('user_id',application.user_id)
+
+    if(error) {
+      setNotice('Could not update seller: '+error.message)
+    } else {
+      setNotice(`${application.store_name} has been ${status}.`)
+      await loadAdminData()
+    }
+
+    setBusy(false)
+  }
+
+  async function removeProduct(product:Product) {
+    if(!supabase || !isAdmin) return
+
+    const confirmed = window.confirm(`Remove "${product.title}" from the marketplace?`)
+    if(!confirmed) return
+
+    setBusy(true)
+
+    const {error} = await supabase
+      .from('products')
+      .update({status:'removed'})
+      .eq('id',product.id)
+
+    if(error) {
+      setNotice('Could not remove product: '+error.message)
+    } else {
+      setNotice('Product removed from the marketplace.')
+      await loadAdminData()
+
+      const {data} = await supabase
+        .from('products')
+        .select('id,title,description,price,image_url,category,location,seller_id,stock')
+        .eq('status','active')
+        .order('created_at',{ascending:false})
+
+      if(data) setProducts(data as Product[])
+    }
+
+    setBusy(false)
+  }
 
   async function authenticate(e:React.FormEvent) {
     e.preventDefault()
@@ -158,11 +275,7 @@ export default function App() {
         setNotice('Please check your email to confirm your account.')
       }
     } catch(error) {
-      setNotice(
-        error instanceof Error
-          ? error.message
-          : 'Something went wrong. Please try again.'
-      )
+      setNotice(error instanceof Error ? error.message : 'Something went wrong. Please try again.')
     } finally {
       setBusy(false)
     }
@@ -172,6 +285,8 @@ export default function App() {
     await supabase?.auth.signOut()
     setUser(null)
     setSellerStatus(null)
+    setIsAdmin(false)
+    setAdminOpen(false)
     setNotice('You have signed out.')
   }
 
@@ -210,7 +325,6 @@ export default function App() {
     }
 
     const f = new FormData(e.currentTarget)
-
     setBusy(true)
     setNotice('')
 
@@ -233,11 +347,7 @@ export default function App() {
         setNotice('Seller application submitted! Waiting for admin approval.')
       }
     } catch(error) {
-      setNotice(
-        error instanceof Error
-          ? error.message
-          : 'Application failed. Please try again.'
-      )
+      setNotice(error instanceof Error ? error.message : 'Application failed. Please try again.')
     } finally {
       setBusy(false)
     }
@@ -279,20 +389,16 @@ export default function App() {
         setNotice('Your product listing has been submitted.')
         setSellOpen(false)
 
-        const {data, error:loadError} = await supabase
+        const {data} = await supabase
           .from('products')
           .select('id,title,description,price,image_url,category,location,seller_id,stock')
           .eq('status','active')
           .order('created_at',{ascending:false})
 
-        if(!loadError && data) setProducts(data as Product[])
+        if(data) setProducts(data as Product[])
       }
     } catch(error) {
-      setNotice(
-        error instanceof Error
-          ? error.message
-          : 'Product publishing failed.'
-      )
+      setNotice(error instanceof Error ? error.message : 'Product publishing failed.')
     } finally {
       setBusy(false)
     }
@@ -301,6 +407,25 @@ export default function App() {
   function addToCart(p:Product) {
     setCart(c => [...c,p])
     setNotice(`${p.title} added to your cart.`)
+  }
+
+  const panelStyle:React.CSSProperties = {
+    background:'#fff',
+    border:'1px solid #e5e7eb',
+    borderRadius:14,
+    padding:18,
+    marginBottom:20,
+    color:'#172033'
+  }
+
+  const actionStyle:React.CSSProperties = {
+    border:0,
+    borderRadius:8,
+    padding:'9px 12px',
+    cursor:'pointer',
+    fontWeight:700,
+    marginRight:8,
+    marginTop:6
   }
 
   return (
@@ -336,6 +461,13 @@ export default function App() {
               <button className="navbtn" onClick={()=>setNotice(`Seller status: ${sellerStatus ?? 'checking'}`)}>
                 <UserRound size={19}/><span>Account</span>
               </button>
+
+              {isAdmin && (
+                <button className="navbtn" onClick={()=>setAdminOpen(true)}>
+                  <ShieldCheck size={19}/><span>Admin</span>
+                </button>
+              )}
+
               <button className="navbtn" onClick={signOut}>
                 <span>Sign out</span>
               </button>
@@ -375,6 +507,26 @@ export default function App() {
       </div>
 
       <main>
+        {isAdmin && (
+          <section style={{...panelStyle,margin:'20px auto',maxWidth:1100}}>
+            <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',flexWrap:'wrap',gap:12}}>
+              <div>
+                <div style={{color:'#16835d',fontWeight:800,fontSize:13}}>
+                  <ShieldCheck size={16} style={{display:'inline',verticalAlign:'middle'}}/> ADMINISTRATOR ACCESS
+                </div>
+                <h2 style={{margin:'8px 0'}}>Welcome, ZIM DEALS Admin</h2>
+                <p style={{margin:0,color:'#64748b'}}>Manage seller applications and marketplace products.</p>
+              </div>
+              <button
+                style={{...actionStyle,background:'#172033',color:'#fff'}}
+                onClick={()=>setAdminOpen(true)}
+              >
+                Open Admin Dashboard
+              </button>
+            </div>
+          </section>
+        )}
+
         <section className="hero">
           <div className="herotext">
             <div className="eyebrow"><Zap size={14}/> THE MARKETPLACE FOR EVERYONE</div>
@@ -480,6 +632,103 @@ export default function App() {
         <small>© 2026 ZIM DEALS. Marketplace preview.</small>
       </footer>
 
+      {adminOpen && isAdmin && (
+        <div className="overlay" onClick={()=>setAdminOpen(false)}>
+          <div
+            className="modal sellmodal"
+            style={{width:'min(950px,96vw)',maxWidth:950,maxHeight:'90vh',overflowY:'auto'}}
+            onClick={e=>e.stopPropagation()}
+          >
+            <button type="button" className="close" onClick={()=>setAdminOpen(false)}>
+              <X/>
+            </button>
+
+            <div className="eyebrow dark">
+              <ShieldCheck size={15} style={{display:'inline',verticalAlign:'middle'}}/> PRIVATE ADMIN AREA
+            </div>
+            <h2>Admin Dashboard</h2>
+            <p>Manage sellers and products on ZIM DEALS.</p>
+
+            <button
+              style={{...actionStyle,background:'#172033',color:'#fff'}}
+              onClick={loadAdminData}
+              disabled={adminLoading}
+            >
+              <RefreshCw size={15} style={{display:'inline',verticalAlign:'middle'}}/>
+              {adminLoading?' Loading...':' Refresh dashboard'}
+            </button>
+
+            <div style={{...panelStyle,marginTop:18}}>
+              <h3>Seller applications ({applications.filter(a=>a.status==='pending').length} pending)</h3>
+
+              {applications.length===0 ? (
+                <p>No seller applications found.</p>
+              ) : applications.map(a=>(
+                <div key={a.id} style={{borderTop:'1px solid #e5e7eb',padding:'14px 0'}}>
+                  <b>{a.store_name}</b>
+                  <p style={{margin:'5px 0',color:'#64748b'}}>{a.description||'No description provided.'}</p>
+                  <p style={{margin:'5px 0'}}>Status: <b>{a.status}</b></p>
+                  <small style={{color:'#64748b'}}>Seller account: {a.user_id}</small>
+
+                  {a.status==='pending' && (
+                    <div>
+                      <button
+                        style={{...actionStyle,background:'#16835d',color:'#fff'}}
+                        disabled={busy}
+                        onClick={()=>updateSeller(a,'approved')}
+                      >
+                        <Check size={14} style={{display:'inline',verticalAlign:'middle'}}/> Approve
+                      </button>
+                      <button
+                        style={{...actionStyle,background:'#b42318',color:'#fff'}}
+                        disabled={busy}
+                        onClick={()=>updateSeller(a,'rejected')}
+                      >
+                        <Ban size={14} style={{display:'inline',verticalAlign:'middle'}}/> Reject
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+
+            <div style={panelStyle}>
+              <h3>Marketplace products ({adminProducts.length})</h3>
+
+              {adminProducts.length===0 ? (
+                <p>No products found.</p>
+              ) : adminProducts.map(p=>(
+                <div key={p.id} style={{borderTop:'1px solid #e5e7eb',padding:'12px 0'}}>
+                  <b>{p.title}</b>
+                  <p style={{margin:'5px 0'}}>
+                    {money(Number(p.price))} · {p.category} · {p.location||'Zimbabwe'}
+                  </p>
+                  <p style={{margin:'5px 0'}}>Status: {p.status||'Unknown'}</p>
+
+                  {p.status==='active' && (
+                    <button
+                      style={{...actionStyle,background:'#b42318',color:'#fff'}}
+                      disabled={busy}
+                      onClick={()=>removeProduct(p)}
+                    >
+                      <Ban size={14} style={{display:'inline',verticalAlign:'middle'}}/> Remove listing
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+
+            <button
+              className="primary full"
+              type="button"
+              onClick={()=>setAdminOpen(false)}
+            >
+              Close dashboard
+            </button>
+          </div>
+        </div>
+      )}
+
       {notice&&(
         <div className="toast" role="status">
           {notice}
@@ -499,25 +748,12 @@ export default function App() {
 
             <label>
               Email address
-              <input
-                required
-                type="email"
-                value={email}
-                onChange={e=>setEmail(e.target.value)}
-                placeholder="you@example.com"
-              />
+              <input required type="email" value={email} onChange={e=>setEmail(e.target.value)} placeholder="you@example.com"/>
             </label>
 
             <label>
               Password
-              <input
-                required
-                minLength={6}
-                type="password"
-                value={password}
-                onChange={e=>setPassword(e.target.value)}
-                placeholder="At least 6 characters"
-              />
+              <input required minLength={6} type="password" value={password} onChange={e=>setPassword(e.target.value)} placeholder="At least 6 characters"/>
             </label>
 
             <button className="primary full" disabled={busy}>
@@ -527,10 +763,7 @@ export default function App() {
             <p className="switch">
               {authMode==='in'?"New to ZIM DEALS?":"Already have an account?"}
               {' '}
-              <button
-                type="button"
-                onClick={()=>setAuthMode(authMode==='in'?'up':'in')}
-              >
+              <button type="button" onClick={()=>setAuthMode(authMode==='in'?'up':'in')}>
                 {authMode==='in'?'Create account':'Sign in'}
               </button>
             </p>
