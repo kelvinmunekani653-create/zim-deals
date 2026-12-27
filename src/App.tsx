@@ -367,8 +367,34 @@ export default function App() {
     }
 
     const f = new FormData(e.currentTarget)
-    setBusy(true)
-    setNotice('')
+const photo = f.get('image_file') as File
+
+if (!photo || photo.size === 0) {
+  setNotice('Please select a product photo.')
+  return
+}
+
+setBusy(true)
+setNotice('')
+
+try {
+  const fileExt = photo.name.split('.').pop()
+  const fileName = `${user.id}/${Date.now()}.${fileExt}`
+
+  const { error: uploadError } = await supabase.storage
+    .from('product-images')
+    .upload(fileName, photo, { upsert: false })
+
+  if (uploadError) {
+    setNotice('Photo upload failed: ' + uploadError.message)
+    return
+  }
+
+  const { data: imageData } = supabase.storage
+    .from('product-images')
+    .getPublicUrl(fileName)
+
+  const imageUrl = imageData.publicUrl
 
     try {
       const {error} = await supabase.from('products').insert({
