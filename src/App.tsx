@@ -372,6 +372,7 @@ export default function App() {
 
     try {
       const {error} = await supabase.from('products').insert({
+        name:f.get('title'),
         title:f.get('title'),
         description:f.get('description'),
         price:Number(f.get('price')),
@@ -382,7 +383,6 @@ export default function App() {
         status:'active',
         stock:Number(f.get('stock') || 1)
       })
-
       if(error) {
         setNotice(error.message)
       } else {
