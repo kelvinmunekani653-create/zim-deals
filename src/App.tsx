@@ -435,39 +435,9 @@ export default function App() {
   }
 
 
-    try {
-      const {error} = await supabase.from('products').insert({
-        name:f.get('title'),
-        title:f.get('title'),
-        description:f.get('description'),
-        price:Number(f.get('price')),
-        category:f.get('category'),
-        image_url:f.get('image_url'),
-        location:f.get('location'),
-        seller_id:user.id,
-        status:'active',
-        stock:Number(f.get('stock') || 1)
-      })
-      if(error) {
-        setNotice(error.message)
-      } else {
-        setNotice('Your product listing has been submitted.')
-        setSellOpen(false)
+    
 
-        const {data} = await supabase
-          .from('products')
-          .select('id,title,description,price,image_url,category,location,seller_id,stock')
-          .eq('status','active')
-          .order('created_at',{ascending:false})
-
-        if(data) setProducts(data as Product[])
-      }
-    } catch(error) {
-      setNotice(error instanceof Error ? error.message : 'Product publishing failed.')
-    } finally {
-      setBusy(false)
-    }
-  }
+        
 
   function addToCart(p:Product) {
     setCart(c => [...c,p])
